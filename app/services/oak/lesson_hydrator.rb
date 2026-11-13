@@ -31,10 +31,18 @@ module Oak
       slug = @lesson.oak_lesson_slug
       return HydrationResult.new(lesson: @lesson, reason: :missing_slug) if slug.blank?
 
-      summary = fetch_json("/lessons/#{slug}/summary", @lesson.summary_json)
-      assets = fetch_json("/lessons/#{slug}/assets", @lesson.assets_json)
-      quiz = fetch_json("/lessons/#{slug}/quiz", @lesson.quizzes_json)
-      transcript = fetch_transcript_json(slug)
+      # Read fallbacks on this thread; the fetch threads only do HTTP.
+      summary_was = @lesson.summary_json
+      assets_was = @lesson.assets_json
+      quiz_was = @lesson.quizzes_json
+      transcript_was = @lesson.transcript_json
+
+      summary, assets, quiz, transcript = fetch_concurrently(
+        -> { fetch_json("/lessons/#{slug}/summary", summary_was) },
+        -> { fetch_json("/lessons/#{slug}/assets", assets_was) },
+        -> { fetch_json("/lessons/#{slug}/quiz", quiz_was) },
+        -> { fetch_transcript_json(slug, transcript_was) }
+      )
 
       now = Time.current
       @lesson.update_columns(
@@ -81,7 +89,33 @@ module Oak
       wrap_fallback(fallback)
     end
 
-    def fetch_transcript_json(slug)
+    # The four Oak endpoints are independent, so fetch them at the same time
+    # (a first lesson open goes from ~4 round trips to ~1). Every thread is
+    # joined before the first error (e.g. RateLimited) is re-raised.
+    def fetch_concurrently(*tasks)
+      executor = Rails.application.executor
+      threads = tasks.map do |task|
+        Thread.new do
+          Thread.current.report_on_exception = false
+          executor.wrap { task.call }
+        end
+      end
+
+      outcomes = ActiveSupport::Dependencies.interlock.permit_concurrent_loads do
+        threads.map do |thread|
+          thread.value
+        rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised below once all threads finish
+          e
+        end
+      end
+
+      error = outcomes.find { |outcome| outcome.is_a?(Exception) }
+      raise error if error
+
+      outcomes
+    end
+
+    def fetch_transcript_json(slug, fallback)
       @fetcher.call("/lessons/#{slug}/transcript")
     rescue ApiClient::RateLimited
       raise
@@ -91,7 +125,7 @@ module Oak
       {}
     rescue StandardError => e
       Rails.logger.warn("[Oak::LessonHydrator] transcript /lessons/#{slug}/transcript: #{e.class}: #{e.message}")
-      wrap_fallback(@lesson.transcript_json)
+      wrap_fallback(fallback)
     end
   end
 end

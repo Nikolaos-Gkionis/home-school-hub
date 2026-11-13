@@ -30,3 +30,7 @@
 /.gem/
 
 .DS_Store
+
+# Stray local databases and caches
+/db/*.sqlite3*
+/homeschool_hub/

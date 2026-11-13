@@ -131,5 +131,55 @@ module Oak
       result = LessonHydrator.new(lesson, fetcher: fetcher).call
       assert_equal :rate_limited, result.reason
     end
+
+    test "fetches the four endpoints concurrently" do
+      lesson = Lesson.create!(
+        year_group_key: "year_8",
+        subject: "Science",
+        unit: "Forces",
+        title: "Gravity",
+        external_url: "https://www.thenational.academy/pupils/lessons/concurrent-lesson",
+        oak_lesson_slug: "concurrent-lesson",
+        content_mode: Lesson::CONTENT_MODE_OAK_HUB
+      )
+
+      # Each call waits until all four are in flight; a sequential fetch would time out.
+      arrived = Queue.new
+      gate = Concurrent::CountDownLatch.new(4)
+      fetcher = lambda do |path|
+        arrived << path
+        gate.count_down
+        raise "fetches ran one at a time" unless gate.wait(2)
+
+        path.end_with?("/summary") ? { "lessonTitle" => "Together" } : {}
+      end
+
+      result = LessonHydrator.new(lesson, fetcher: fetcher).call
+      assert result.ok?
+      assert_equal 4, arrived.size
+      assert_equal "Together", lesson.reload.summary_json["lessonTitle"]
+    end
+
+    test "rate limit on one endpoint still reports rate_limited when others succeed" do
+      lesson = Lesson.create!(
+        year_group_key: "year_8",
+        subject: "Science",
+        unit: "Forces",
+        title: "Gravity",
+        external_url: "https://www.thenational.academy/pupils/lessons/one-limited",
+        oak_lesson_slug: "one-limited",
+        content_mode: Lesson::CONTENT_MODE_OAK_HUB
+      )
+
+      fetcher = lambda do |path|
+        raise ApiClient::RateLimited.new("slow down") if path.end_with?("/quiz")
+
+        { "lessonTitle" => "Partial" }
+      end
+
+      result = LessonHydrator.new(lesson, fetcher: fetcher).call
+      assert_equal :rate_limited, result.reason
+      assert_nil lesson.reload.oak_synced_at
+    end
   end
 end
