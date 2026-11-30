@@ -8,7 +8,7 @@ image: nikolaos-gkionis/home_school_hub
 # Deploy to these servers.
 servers:
   web:
-    - 161.35.185.189
+    - 134.209.26.194
   # job:
   #   hosts:
   #     - 192.168.0.1
@@ -102,7 +102,7 @@ builder:
   #   - GITHUB_TOKEN
   #   - RAILS_MASTER_KEY
 
-# SSH must match a login that works manually: ssh <user>@161.35.185.189
+# SSH must match a login that works manually: ssh <user>@134.209.26.194
 # Default Kamal user is root. If your droplet uses another account (e.g. ubuntu), set user below.
 # If the wrong key is offered, set keys: to your private key path (see DEPLOYMENT_KAMAL.md).
 ssh:
